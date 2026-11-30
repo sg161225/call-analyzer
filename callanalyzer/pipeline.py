@@ -8,6 +8,7 @@ from pathlib import Path
 from . import store
 from .filenames import parse_file_name
 from .audio import dead_air, duration_sec, peaks, to_mp3, to_wav16k
+from .calltypes import NO_RESPONSE
 from .review import detect_speakers, review_call, timed_transcript
 from .transcribe import segments_text, transcribe
 
@@ -55,6 +56,10 @@ def process_call(data: bytes, meta: dict, settings: dict, engine: str | None = N
 
 def _speakers(review: dict, segments: list[dict], settings: dict) -> None:
     """Replace the review's rough speaker labels with a focused second pass (kept as-is if that fails)."""
+    if review.get("outcome") == NO_RESPONSE:     # nobody answered: every line is the executive's
+        review["executive_lines"] = list(range(len(segments)))
+        review["speakers_source"] = "ai"
+        return
     ex = detect_speakers(segments, settings)
     if ex is not None:
         review["executive_lines"] = ex
@@ -94,6 +99,7 @@ def retry_review(call_id: int, settings: dict) -> None:
         review = review_call(timed_transcript(segments), meta, settings)
         _speakers(review, segments, settings)
     except Exception as e:
-        store.save_error(call_id, f"{type(e).__name__}: {e}")
+        if row.get("status") != "done":      # a call that already has a review keeps it
+            store.save_error(call_id, f"{type(e).__name__}: {e}")
         raise
     store.save_review(call_id, review, dur)

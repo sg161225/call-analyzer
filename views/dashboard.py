@@ -87,7 +87,7 @@ if view.empty:
 # ---- headline tiles ---------------------------------------------------------
 k1, k2, k3, k4 = st.columns(4)
 k1.metric("Calls reviewed", len(view))
-k2.metric("Average score", f"{view['Score'].mean():.1f} / 10")
+k2.metric("Average score", f"{view['Score'].mean():.1f} / 10" if view["Score"].notna().any() else "–")
 k3.metric("Positive outcome", f"{view['Positive'].mean():.0%}",
           help="Payment received or promised, demo booked, follow-up agreed, or issue resolved")
 weakest = min(RATED, key=lambda k: view[f"{k}__score"].mean(skipna=True) if view[f"{k}__score"].notna().any() else 9)

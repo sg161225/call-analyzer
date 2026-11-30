@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 
-from .calltypes import canonical_type, is_success
+from .calltypes import NO_RESPONSE, canonical_type, is_success
 from .faq import faqs_for
 from .quality import SHORT_FATAL
 
@@ -52,7 +52,7 @@ def stats_text(rows: list[dict]) -> str:
         by_t[_type(r)].append(r)
     lines.append("\nBy call type (calls | avg score | success | fatal calls):")
     for t, rs in sorted(by_t.items(), key=lambda x: -len(x[1])):
-        sc = [r.get("overall_score") or 0 for r in rs]
+        sc = [r.get("overall_score") or 0 for r in rs if r.get("outcome") != NO_RESPONSE] or [0]
         lines.append(f"- {t}: {len(rs)} | {sum(sc) / len(sc):.1f} | {_pct(sum(ok(r) for r in rs), len(rs))} | "
                      f"{sum(bool(r.get('fatal_errors')) for r in rs)}")
 
@@ -62,7 +62,7 @@ def stats_text(rows: list[dict]) -> str:
         by_e[r.get("executive") or "Unknown"].append(r)
     lines.append("\nBy executive (calls | avg score | success | fatal | empathy/humility/fluency Good | checklist done):")
     for e, rs in sorted(by_e.items(), key=lambda x: -len(x[1])):
-        sc = [r.get("overall_score") or 0 for r in rs]
+        sc = [r.get("overall_score") or 0 for r in rs if r.get("outcome") != NO_RESPONSE] or [0]
         good = lambda k: _pct(sum(((r.get("soft_skills") or {}).get(k) or {}).get("rating") == "Good" for r in rs),  # noqa: E731
                               sum(bool((r.get("soft_skills") or {}).get(k)) for r in rs))
         cl = [c for r in rs for c in r.get("checklist") or [] if c.get("done") in ("Yes", "No")]
@@ -137,7 +137,7 @@ def stats_text(rows: list[dict]) -> str:
     if len({v for _, v in pv}) > 1:
         lines.append("\nBy executive and pitch version (calls | avg score | success):")
         for (e, v), rs in sorted(pv.items()):
-            sc = [r.get("overall_score") or 0 for r in rs]
+            sc = [r.get("overall_score") or 0 for r in rs if r.get("outcome") != NO_RESPONSE] or [0]
             lines.append(f"- {e} / {v}: {len(rs)} | {sum(sc) / len(sc):.1f} | {_pct(sum(ok(r) for r in rs), len(rs))}")
     return "\n".join(lines)
 
@@ -235,7 +235,7 @@ def to_markdown(d: dict, rows: list[dict]) -> str:
     md += ["", "## Executive comparison", "| Executive | Calls | Avg score | Success | Fatal calls | Key coaching point |",
            "|---|---|---|---|---|---|"]
     for e, rs in sorted(by_e.items(), key=lambda x: -len(x[1])):
-        sc = [r.get("overall_score") or 0 for r in rs]
+        sc = [r.get("overall_score") or 0 for r in rs if r.get("outcome") != NO_RESPONSE] or [0]
         ok = sum(is_success(_type(r), r.get("outcome", ""), r.get("risk_level", "None")) for r in rs)
         md.append(f"| {e} | {len(rs)} | {sum(sc) / len(sc):.1f} | {_pct(ok, len(rs))} | "
                   f"{sum(bool(r.get('fatal_errors')) for r in rs)} | {cut(coach.get(e.lower(), {}).get('coaching'))} |")

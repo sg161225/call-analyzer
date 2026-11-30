@@ -8,7 +8,7 @@ import pandas as pd
 import streamlit as st
 
 from callanalyzer import store
-from callanalyzer.calltypes import CALL_TYPES, sections_for
+from callanalyzer.calltypes import CALL_TYPES, NO_RESPONSE, sections_for
 from callanalyzer.quality import SHORT_FATAL, SOFT_SKILLS
 from callanalyzer.review import PARAMETERS
 
@@ -51,7 +51,11 @@ def render(r: pd.Series, rv: dict, raw: pd.Series, nav_ids: list[int]) -> None:
         st.session_state.update(cv_call=r["id"], cv_seek=0, cv_autoplay=False)
 
     _header(r, rv, nav_ids)
-    _pdf_button(r, rv)
+    a1, a2, _ = st.columns([1.3, 1.3, 3])
+    with a1:
+        _pdf_button(r, rv)
+    with a2:
+        _review_again(r, raw)
     mode = st.segmented_control("View", VIEWS, key="cv_mode", default=VIEWS[0], label_visibility="collapsed") or VIEWS[0]
     if r["Fatal"]:
         _fatal_banner(r)
@@ -149,7 +153,7 @@ def _pdf_button(r, rv) -> None:
         from callanalyzer.pdf import report_pdf
         company = load_settings()["company"]["name"]
         date = f"{r['Date']:%d %b %Y}" if pd.notna(r["Date"]) else ""
-        score = "FATAL" if r["Fatal"] else f"{int(rv.get('overall_score') or 0)}/10"
+        score = "FATAL" if r["Fatal"] else "not scored (no response)" if r["Outcome"] == NO_RESPONSE else f"{int(rv.get('overall_score') or 0)}/10"
         sub = "  ·  ".join(x for x in [r["Call type"], date, f"{mmss(r['Minutes'] * 60)} min",
                                        f"Mobile {r['Mobile']}" if r["Mobile"] else "", f"Score {score}", r["File"]] if x)
         pdf = report_pdf(call_markdown(r, rv), f"Call review · {r['Executive']} · {r['Customer'] or r['File']}", sub,
@@ -161,15 +165,40 @@ def _pdf_button(r, rv) -> None:
         st.caption(f"PDF not available: {type(e).__name__}: {e}")
 
 
+def _review_again(r, raw) -> None:
+    """Run the AI review again from the saved transcript (e.g. after a prompt or FAQ update)."""
+    if not (raw.get("segments") or []):
+        return
+    cid = int(r["id"])
+    if st.button("🔁 Review this call again", key=f"rerev_{cid}", width="stretch",
+                 help="Runs the AI review again from the saved transcript (no new transcription). Uses the free "
+                      "daily AI allowance like a new call."):
+        from callanalyzer.config import load_settings
+        from callanalyzer.pipeline import retry_review
+        from callanalyzer.review import DailyLimit
+        with st.spinner("Reviewing the call again…"):
+            try:
+                retry_review(cid, load_settings())
+                st.session_state["sp_msg"] = "✅ Call reviewed again."
+                st.rerun()
+            except DailyLimit as e:
+                st.warning(str(e).split(" The transcript")[0])
+            except Exception as e:  # noqa: BLE001 - shown to the user
+                st.error(f"{type(e).__name__}: {str(e)[:300]}")
+
+
 # ---- header ----------------------------------------------------------------------------------
 def _header(r, rv, nav_ids):
     score = int(rv.get("overall_score") or 0)
     col = BAD if r["Fatal"] else GOOD if score >= 7 else WARN if score >= 5 else BAD
+    unanswered = r["Outcome"] == NO_RESPONSE
+    if unanswered:
+        score, col = 0, NA
     circ = 2 * math.pi * 40
     icon = CALL_TYPES.get(r["Call type"], {}).get("icon", "")
     outcome = r["Outcome"]
     oc = GOOD if any(k in outcome for k in ("received", "completed", "resolved")) else \
-        BAD if any(k in outcome for k in ("Lost", "escalated")) else WARN
+        BAD if any(k in outcome for k in ("Lost", "escalated")) else NA if outcome == NO_RESPONSE else WARN
     facts = [f"{icon} {esc(r['Call type'])}", f"📅 {r['Date']:%d %b %Y}" if pd.notna(r["Date"]) else "",
              f"⏱ {mmss(r['Minutes'] * 60)}", f"📱 {esc(r['Mobile'])}" if r["Mobile"] else "",
              f"💰 ₹{int(r['Deal value']):,}" if r["Deal value"] else ""]
@@ -182,7 +211,7 @@ def _header(r, rv, nav_ids):
       <circle cx="46" cy="46" r="40" fill="none" stroke="{col}" stroke-width="9" stroke-linecap="round"
               stroke-dasharray="{circ * score / 10:.1f} {circ:.1f}"/></svg>
     <div style="position:absolute;inset:0;display:grid;place-items:center;text-align:center;line-height:1">
-      <div><div style="font-size:1.6rem;font-weight:700">{score}</div><div style="font-size:.7rem;opacity:.7">/ 10</div></div></div>
+      <div><div style="font-size:1.6rem;font-weight:700">{'–' if unanswered else score}</div><div style="font-size:.7rem;opacity:.7">{'no talk' if unanswered else '/ 10'}</div></div></div>
   </div>
   <div style="flex:1;min-width:220px">
     <div style="font-size:1.35rem;font-weight:700">{esc(r['Executive'])} · {esc(r['Customer'] or r['File'])}</div>

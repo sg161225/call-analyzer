@@ -149,6 +149,11 @@ Yes / No / Not applicable:
 Outcome rules: 'Payment received' only when the customer confirms payment is made during the call;
 a promise to pay is 'Payment promised'. Capture any rupee amount quoted or agreed as deal_value_inr.
 
+One-sided calls: if the customer never really speaks (only the executive talks: "hello?", "are you there?", "can you
+hear me?", "should I call you later?", "you seem busy, thank you"), the outcome is 'No response / not connected'. Do
+not invent customer replies, objections or moods; every line is the executive's; rate the scorecard areas
+'Not applicable'; judge only the executive's opening and politeness.
+
 The transcript is split into numbered, time-stamped lines: [line | mm:ss] text. Use these numbers and times for
 moments, the customer's mood timeline, fatal error times and which lines the executive spoke.
 
@@ -346,7 +351,7 @@ def _compact_schema() -> str:
 
 
 FIELD_NOTES = """Field notes: call_purpose = short purpose; checklist = every item of the call type's checklist in order;
-outcome 'Payment received' only if payment is confirmed on the call; next_step_date = YYYY-MM-DD or "";
+outcome 'Payment received' only if payment is confirmed on the call; 'No response / not connected' if the customer never speaks; next_step_date = YYYY-MM-DD or "";
 deal_value_inr = rupee amount quoted/agreed, 0 if none; loss_reason 'None' if not lost; risk_level = risk of losing
 the customer; ratings are Good/Partial/Weak with short 'observed' and 'improvement'; objections = each objection with
 the playbook name, customer_said, executive_response, playbook_followed, recommended_response (playbook line);
@@ -597,6 +602,9 @@ How to tell them apart:
 - CUSTOMER: answers the executive's questions, talks about their own business, problems and usage, raises
   objections or refusals ("I don't need it", "I don't want an update", "not now", "call later"), asks questions about
   price or features, asks the executive to wait ("one minute").
+- Unanswered or one-sided calls happen: when the customer is silent, the executive keeps talking ("hello?",
+  "are you there?", "can you hear me?", "should I call you later?", "you seem busy, thank you, have a good day").
+  Those are ALL executive lines. Never invent a customer turn: a line is C only if the customer clearly says it.
 - Both say "sir"/"ji". Follow the turn-taking: an answer usually comes from the other person than the question.
   A line that continues an unfinished sentence belongs to the same speaker. For garbled or repeated noise lines
   (e.g. the same short phrase repeated during silence), use the surrounding context.

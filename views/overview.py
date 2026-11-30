@@ -72,7 +72,7 @@ def _rate(df: pd.DataFrame, col: str = "Success") -> float | None:
 k = st.columns(5)
 k[0].metric("Calls audited", len(view), border=True)
 d = _delta(lambda x: x["Score"].mean())
-k[1].metric("Average score", f"{view['Score'].mean():.1f} / 10", None if d is None else f"{d:+.1f}", border=True,
+k[1].metric("Average score", f"{view['Score'].mean():.1f} / 10" if view["Score"].notna().any() else "–", None if d is None else f"{d:+.1f}", border=True,
             help="Change: last 7 days vs the 7 days before")
 if is_clm:
     r = _rate(view)
@@ -140,7 +140,7 @@ with right:
     if ctype == "All":
         st.markdown("**Calls and average score by call type**")
         bt = view.groupby("Call type").agg(Calls=("id", "size"), Score=("Score", "mean")).reindex(present).dropna(how="all").reset_index()
-        bt["Label"] = bt.apply(lambda r: f"{int(r.Calls)} calls · {r.Score:.1f}/10", axis=1)
+        bt["Label"] = bt.apply(lambda r: f"{int(r.Calls)} calls · " + (f"{r.Score:.1f}/10" if r.Score == r.Score else "not scored"), axis=1)
         chart = alt.Chart(bt).mark_bar(cornerRadiusEnd=4).encode(
             y=alt.Y("Call type:N", sort=present, title=None), x=alt.X("Calls:Q", title=None, axis=alt.Axis(tickMinStep=1)),
             color=alt.Color("Call type:N", scale=alt.Scale(domain=list(TYPE_COLORS), range=list(TYPE_COLORS.values())),

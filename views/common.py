@@ -10,7 +10,7 @@ import streamlit as st
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from callanalyzer import store  # noqa: E402
-from callanalyzer.calltypes import CALL_TYPES, canonical_type, guess_type_from_purpose, is_positive, is_success  # noqa: E402
+from callanalyzer.calltypes import NO_RESPONSE, CALL_TYPES, canonical_type, guess_type_from_purpose, is_positive, is_success  # noqa: E402
 from callanalyzer.filenames import parse_file_name  # noqa: E402
 from callanalyzer.review import PARAMETERS, RATING_SCORE  # noqa: E402
 
@@ -35,7 +35,9 @@ def flatten(df: pd.DataFrame) -> pd.DataFrame:
             "Campaign": _s(r["campaign"]), "Pitch version": _s(r["pitch_version"]),
             "File": r["file_name"], "Customer": rv.get("customer_name", ""),
             "Purpose": rv.get("call_purpose", ""), "Outcome": rv.get("outcome", ""),
-            "Score": rv.get("overall_score"), "Summary": rv.get("one_line_summary", ""),
+            # Unanswered calls aren't conversations: no score, so they don't drag averages down.
+            "Score": None if rv.get("outcome") == NO_RESPONSE else rv.get("overall_score"),
+            "Summary": rv.get("one_line_summary", ""),
             "Minutes": round((r["duration_sec"] or 0) / 60, 1),
         }
         ctype = canonical_type(_s(r.get("call_type")) or rv.get("call_type") or guess_type_from_purpose(rv.get("call_purpose", "")))

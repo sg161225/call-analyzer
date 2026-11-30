@@ -84,9 +84,11 @@ CHECKLISTS: dict[str, list[str]] = {
     ],
 }
 
+NO_RESPONSE = "No response / not connected"
 OUTCOMES = [
     "Payment received", "Payment promised", "Demo / trial booked", "Follow-up scheduled",
     "Onboarding completed", "Issue resolved", "Issue escalated", "Undecided", "Not interested / Lost", "Unclear",
+    NO_RESPONSE,
 ]
 LOSS_REASONS = [
     "None", "Price / budget", "Using competitor / Tally / Excel", "No need / not using the software",
@@ -97,7 +99,7 @@ RISK_LEVELS = ["None", "Low", "Medium", "High"]
 
 # Funnel stages (cumulative): each call counts for every stage up to the one its outcome reaches.
 STAGE_OF_OUTCOME = {
-    "Not interested / Lost": 1, "Unclear": 1, "Undecided": 2, "Issue escalated": 2,
+    "Not interested / Lost": 1, "Unclear": 1, NO_RESPONSE: 1, "Undecided": 2, "Issue escalated": 2,
     "Follow-up scheduled": 3, "Demo / trial booked": 3, "Issue resolved": 3, "Onboarding completed": 3,
     "Payment promised": 4, "Payment received": 5,
     # values used by reviews made before call types existed
@@ -123,7 +125,7 @@ def is_success(call_type: str, outcome: str, risk: str = "None") -> bool:
             outcome == "Follow-up scheduled" and risk in ("None", "Low"))
     if call_type == "CLM Existing":
         return outcome == "Issue resolved" or (
-            outcome not in ("Not interested / Lost", "Issue escalated", "Unclear")
+            outcome not in ("Not interested / Lost", "Issue escalated", "Unclear", NO_RESPONSE)
             and risk in ("None", "Low"))
     return outcome in ("Payment received", "Converted / Retained")
 

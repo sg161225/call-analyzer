@@ -39,7 +39,7 @@ def kpis(v: pd.DataFrame) -> list[tuple[str, str, str]]:
     fq = v["FAQ %"].dropna()
     col = lambda x, g, w: GOOD if x >= g else WARN if x >= w else BAD  # noqa: E731
     out = [("Calls reviewed", f"{len(v)}", BLUE),
-           ("Average score", f"{score:.1f}/10", col(score, 7, 5)),
+           ("Average score", f"{score:.1f}/10" if score == score else "–", col(score, 7, 5) if score == score else BLUE),
            ("Success rate", f"{succ:.0%}", col(succ, .5, .25)),
            ("Fatal calls", f"{fatal}" + (f" ({fatal / len(v):.0%})" if len(v) else ""), BAD if fatal else GOOD)]
     if len(pb):
