@@ -10,7 +10,7 @@ from .filenames import parse_file_name
 from .audio import dead_air, duration_sec, peaks, to_mp3, to_wav16k
 from .calltypes import NO_RESPONSE
 from .review import detect_speakers, review_call, timed_transcript
-from .transcribe import segments_text, transcribe
+from .transcribe import attach_verbatim, segments_text, transcribe, transcribe_verbatim
 
 
 def guess_meta(file_name: str) -> dict:
@@ -32,6 +32,7 @@ def process_call(data: bytes, meta: dict, settings: dict, engine: str | None = N
             wav = to_wav16k(path, Path(tmp) / "call16k.wav")
             dur = duration_sec(wav)
             segments = transcribe(wav, settings, engine)
+            segments = _with_verbatim(segments, wav, settings, engine)
             stats = {"dead_air": dead_air(wav)}
             keep = settings.get("storage", {}).get("keep_recordings", True)
             if keep:
@@ -74,6 +75,32 @@ def recheck_speakers(call_id: int, settings: dict) -> bool:
         return False
     store.update_review(call_id, executive_lines=ex, speakers_source="ai")
     return True
+
+
+def _with_verbatim(segments: list[dict], wav, settings: dict, engine: str | None) -> list[dict]:
+    """Add the original-language transcript when it's switched on (best effort: never fails the upload)."""
+    cfg = settings["transcription"]
+    if not cfg.get("verbatim", True) or (engine or cfg["engine"]) != "groq" or cfg.get("groq_task") != "translate":
+        return segments
+    try:
+        return attach_verbatim(segments, transcribe_verbatim(wav, settings))
+    except Exception:  # noqa: BLE001
+        return segments
+
+
+def add_verbatim(call_id: int, settings: dict) -> None:
+    """Make the original-language transcript for a call already uploaded, from its stored recording."""
+    rec = store.get_recording(call_id)
+    if not rec:
+        raise RuntimeError("The recording isn't stored for this call, so the original-language transcript can't be made.")
+    df = store.load_calls()
+    row = df[df["id"] == call_id].iloc[0]
+    with tempfile.TemporaryDirectory() as tmp:
+        src = Path(tmp) / "rec.mp3"
+        src.write_bytes(rec["audio"])
+        original = transcribe_verbatim(src, settings)
+    segs = attach_verbatim(row["segments"], original)
+    store.save_transcript(call_id, segs, row["audio"] or {})
 
 
 def can_retry(raw_row) -> bool:

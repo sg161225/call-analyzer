@@ -32,6 +32,55 @@ def transcribe(audio_path: Path, settings: dict, engine: str | None = None) -> S
     return [s for s in segs if s["text"]]
 
 
+VERBATIM_PROMPT = ("नमस्ते सर, मैं BUSY accounting software से बात कर रहा हूँ। आपका GST invoice, mobile app, renewal, "
+                   "e-way bill, voucher, demo, payment link सब check कर लेते हैं। Okay sir, thank you.")
+
+
+def transcribe_verbatim(wav: Path, settings: dict) -> Segments:
+    """What was actually said, in the original language (Hindi/Hinglish), with times. Groq Whisper.
+    Uses its own model (default whisper-large-v3-turbo), which has its own free-tier allowance."""
+    import groq
+
+    cfg = settings["transcription"]
+    if not os.environ.get("GROQ_API_KEY"):
+        raise RuntimeError("Groq API key is not set. Add it on the Settings page.")
+    client = groq.Groq()
+    model = cfg.get("verbatim_model", "whisper-large-v3-turbo")
+    lang = cfg.get("verbatim_language", "hi")
+    segs: Segments = []
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        wav16 = to_wav16k(wav, tmp / "call.wav")
+        chunks = split_at_pauses(wav16, tmp / "chunks", max_len=600)
+        for chunk, off in zip(chunks, chunk_offsets(chunks)):
+            with open(chunk, "rb") as f:
+                kwargs = {"language": lang} if lang else {}
+                try:
+                    resp = client.audio.transcriptions.create(model=model, file=f, prompt=VERBATIM_PROMPT,
+                                                              response_format="verbose_json", **kwargs)
+                except groq.RateLimitError as e:
+                    raise RuntimeError("Groq's free audio limit for the original-language transcript is reached "
+                                       "for now. Try again later.") from e
+            segs += _from_verbose(resp, off, duration_sec(chunk))
+    return [s for s in segs if s["text"]]
+
+
+def attach_verbatim(english: Segments, original: Segments) -> Segments:
+    """Put each original-language piece next to the English line it overlaps most in time ("orig" field)."""
+    out = [{**s, "orig": ""} for s in english]
+    if not out:
+        return out
+    for o in original:
+        best, score = 0, -1e9
+        for i, s in enumerate(out):
+            ov = min(o["end"], s["end"]) - max(o["start"], s["start"])
+            gap = -abs(((o["start"] + o["end"]) / 2) - ((s["start"] + s["end"]) / 2)) / 1000
+            if ov + gap > score:
+                best, score = i, ov + gap
+        out[best]["orig"] = (out[best]["orig"] + " " + o["text"]).strip()
+    return out
+
+
 def segments_text(segs: Segments) -> str:
     return "\n".join(s["text"] for s in segs)
 

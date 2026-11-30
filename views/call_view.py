@@ -546,6 +546,24 @@ def _fix_speakers(r, rv, segments):
               args=([i for i, w in enumerate(ed["Speaker"]) if w == "Executive"],))
 
 
+def _verbatim_button(r) -> None:
+    """For calls uploaded before: make the original-language transcript from the stored recording."""
+    if not store.get_recording(int(r["id"])):
+        return
+    if st.button("🗣️ Show what was said in the original language (Hindi/Hinglish)", key=f"verb_{r['id']}",
+                 help="Transcribes the stored recording again, word for word in the language spoken. Uses Groq's free "
+                      "audio allowance, not the AI review allowance."):
+        from callanalyzer.config import load_settings
+        from callanalyzer.pipeline import add_verbatim
+        with st.spinner("Transcribing in the original language…"):
+            try:
+                add_verbatim(int(r["id"]), load_settings())
+                st.session_state["sp_msg"] = "✅ Original-language transcript added."
+                st.rerun()
+            except Exception as e:  # noqa: BLE001 - shown to the user
+                st.error(f"{type(e).__name__}: {str(e)[:300]}")
+
+
 def _recording(r, rv, segments, stats):
     rec = store.get_recording(int(r["id"]))
     length = int(r["Minutes"] * 60) or (int(segments[-1]["end"]) if segments else 0)
@@ -562,7 +580,9 @@ def _recording(r, rv, segments, stats):
             if segments:
                 ex = set(rv.get("executive_lines") or [])
                 who = (lambda i: "Executive" if i in ex else "Customer") if ex else (lambda i: "")
-                txt = "\n".join(f"[{mmss(s['start'])}] {who(i) + ': ' if who(i) else ''}{s['text']}" for i, s in enumerate(segments))
+                txt = "\n".join(f"[{mmss(s['start'])}] {who(i) + ': ' if who(i) else ''}"
+                                 + (f"{s['orig']}\n        ({s['text']})" if s.get("orig") else s["text"])
+                                 for i, s in enumerate(segments))
                 d2.download_button("⬇️ Transcript (.txt)", txt.encode("utf-8"), f"call_{r['id']}_transcript.txt", width="stretch")
     else:
         st.info("The recording isn't stored for this call. Recordings are kept for calls uploaded from now on "
@@ -579,31 +599,41 @@ def _recording(r, rv, segments, stats):
         else:
             st.caption("No time-stamped moments for this call.")
     with c2.container(border=True):
-        st.markdown("**Transcript** (English) · select a line to play from there")
+        st.markdown("**Transcript** · select a line to play from there")
         if not segments:
             st.caption("No transcript stored for this call.")
             return
         ex = set(rv.get("executive_lines") or [])
         flags = _line_flags(rv, segments)
-        q = st.text_input("Search the transcript", key=f"tx_q_{r['id']}", placeholder="e.g. refund, GST, price",
+        has_orig = any(s_.get("orig") for s_ in segments)
+        langs = ["Both", "As spoken", "English"] if has_orig else ["English"]
+        lang = st.segmented_control("Language", langs, default=langs[0], key=f"tx_lang_{r['id']}",
+                                    label_visibility="collapsed") or langs[0] if has_orig else "English"
+        q = st.text_input("Search the transcript", key=f"tx_q_{r['id']}", placeholder="e.g. refund, GST, price, किस्त",
                           label_visibility="collapsed")
         df = pd.DataFrame({
             "i": range(len(segments)),
             "Time": [mmss(s["start"]) for s in segments],
             "": [flags.get(i, "") for i in range(len(segments))],
             "Speaker": [("Executive" if i in ex else "Customer") if ex else "" for i in range(len(segments))],
+            "As spoken": [s.get("orig", "") for s in segments],
             "Text": [s["text"] for s in segments],
             "_start": [s["start"] for s in segments],
         })
         if q.strip():
-            df = df[df["Text"].str.contains(q.strip(), case=False, regex=False)]
+            df = df[df["Text"].str.contains(q.strip(), case=False, regex=False)
+                    | df["As spoken"].str.contains(q.strip(), case=False, regex=False)]
             st.caption(f"{len(df)} line(s) match “{q.strip()}”.")
-        sel = st.dataframe(df.drop(columns=["_start"]), hide_index=True, width="stretch", height=380,
+        shown = df.drop(columns=["_start"] + (["As spoken"] if lang == "English" else []) + (["Text"] if lang == "As spoken" else []))
+        sel = st.dataframe(shown, hide_index=True, width="stretch", height=380,
                            on_select="rerun", selection_mode="single-row", key=f"tx_{r['id']}",
                            column_config={"i": None, "Time": st.column_config.TextColumn(width="small"),
                                           "": st.column_config.TextColumn(width="small"),
                                           "Speaker": st.column_config.TextColumn(width="small"),
-                                          "Text": st.column_config.TextColumn(width="large")})
+                                          "As spoken": st.column_config.TextColumn("As spoken (original)", width="medium" if lang == "Both" else "large"),
+                                          "Text": st.column_config.TextColumn("English", width="medium" if lang == "Both" else "large")})
+        if not has_orig:
+            _verbatim_button(r)
         rows = sel.selection.rows if sel and sel.selection else []
         if rows:
             t = int(df.iloc[rows[0]]["_start"])
@@ -623,5 +653,7 @@ def _recording(r, rv, segments, stats):
             bg = f"background:color-mix(in srgb,{tint[f]} 12%,transparent);" if f else ""
             lines.append(f"<div style='display:grid;grid-template-columns:48px 86px 1fr;gap:8px;padding:5px 8px;border-radius:6px;{bg}'>"
                          f"<span style='opacity:.65'>{mmss(s_['start'])}</span>"
-                         f"<b style='color:{BLUE if who == 'Executive' else 'inherit'}'>{who}</b><span>{f} {esc(s_['text'])}</span></div>")
+                         f"<b style='color:{BLUE if who == 'Executive' else 'inherit'}'>{who}</b><span>{f} "
+                         + (f"{esc(s_['orig'])}<br><span style='opacity:.6;font-size:.9em'>{esc(s_['text'])}</span>"
+                            if s_.get("orig") else esc(s_["text"])) + "</span></div>")
         st.markdown("".join(lines), unsafe_allow_html=True)

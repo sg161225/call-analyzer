@@ -20,6 +20,11 @@ engine = "groq"
 # free-tier tokens); "transcribe" keeps the original language.
 groq_task = "translate"
 groq_model = "whisper-large-v3"
+# Also keep the original-language transcript (exactly what was said, Hindi/Hinglish), shown next to the
+# English one on the call page. Uses Groq's whisper-large-v3-turbo, which has its own free audio allowance.
+verbatim = true
+verbatim_model = "whisper-large-v3-turbo"
+verbatim_language = "hi"        # "hi" writes Hindi in Devanagari (English words stay in English); "" = auto
 # Sarvam: model + mode. "codemix" keeps English words (voucher, GST, laptop) in English.
 sarvam_model = "saaras:v3"
 sarvam_mode = "codemix"
