@@ -5,7 +5,7 @@ import pandas as pd
 import streamlit as st
 
 from views import call_view
-from views.common import BADGE, PARAMETERS, RATED, badge, checklist_summary, export_frame, filters, inr, load_flat
+from views.common import transcripts_excel, BADGE, PARAMETERS, RATED, badge, checklist_summary, export_frame, filters, inr, load_flat
 from callanalyzer.calltypes import CALL_TYPES
 from callanalyzer.quality import SHORT_FATAL, SOFT_SKILLS
 from callanalyzer import store
@@ -120,12 +120,16 @@ with tab_calls:
                        on_select="rerun", selection_mode="multi-row", key="calls_table")
 
     exp = export_frame(view)
-    c1, c2, _ = st.columns([1, 1, 4])
+    c1, c2, c3, _ = st.columns([1, 1, 1.8, 2.2])
     buf = BytesIO()
     exp.to_excel(buf, index=False, sheet_name="Call reviews")
     c1.download_button("⬇️ Excel", buf.getvalue(), "call_reviews.xlsx", width="stretch")
     c2.download_button("⬇️ CSV", exp.to_csv(index=False).encode("utf-8-sig"), "call_reviews.csv",
                        width="stretch")
+    tx, n_tx = transcripts_excel(view, raw)
+    c3.download_button(f"⬇️ Transcripts (Excel, {n_tx} calls)", tx, "call_transcripts.xlsx", width="stretch",
+                       disabled=not n_tx, help="Every line of each call in the current filter: time, speaker, what was "
+                       "said in the original language and in English. Sheet 'Calls' has one row per call.")
 
     rows = sel.selection.rows if sel and sel.selection else []
     ids = [int(view.iloc[i]["id"]) for i in rows]

@@ -230,3 +230,52 @@ def inr(v: float) -> str:
 def load_flat() -> tuple[pd.DataFrame, pd.DataFrame]:
     raw = store.load_calls()
     return raw, flatten(raw)
+
+
+def transcripts_excel(view: pd.DataFrame, raw: pd.DataFrame) -> tuple[bytes, int]:
+    """Excel workbook of the transcripts of the calls in view: 'Lines' (one row per line, original language and
+    English side by side) and 'Calls' (one row per call with the whole transcript). Returns (bytes, calls with text)."""
+    from io import BytesIO
+
+    def mm(t) -> str:
+        t = int(float(t or 0))
+        return f"{t // 60}:{t % 60:02d}"
+
+    segs_by_id = dict(zip(raw["id"], raw["segments"]))
+    lines, calls_rows = [], []
+    for _, r in view.iterrows():
+        segs = segs_by_id.get(r["id"]) or []
+        if not segs:
+            continue
+        rv = raw.loc[raw["id"] == r["id"], "review"].iloc[0] or {}
+        ex = set(rv.get("executive_lines") or [])
+        who = (lambda i: "Executive" if i in ex else "Customer") if ex else (lambda i: "")
+        info = {"Call ID": int(r["id"]), "Date": r["Date"].date() if pd.notna(r["Date"]) else None,
+                "Executive": r["Executive"], "Mobile": r["Mobile"], "Customer": r["Customer"],
+                "Call type": r["Call type"], "Outcome": r["Outcome"], "File": r["File"]}
+        for i, s_ in enumerate(segs):
+            lines.append({**info, "Line": i + 1, "Time": mm(s_.get("start")), "Speaker": who(i),
+                          "As spoken (original)": s_.get("orig", ""), "English": s_.get("text", "")})
+        full = lambda key: "\n".join(f"[{mm(s_.get('start'))}] {who(i) + ': ' if who(i) else ''}{s_.get(key, '')}"  # noqa: E731
+                                      for i, s_ in enumerate(segs) if s_.get(key))[:32000]  # Excel cell limit
+        calls_rows.append({**info, "Minutes": r["Minutes"], "Transcript as spoken (original)": full("orig"),
+                           "Transcript (English)": full("text")})
+    buf = BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as xw:
+        pd.DataFrame(lines).to_excel(xw, index=False, sheet_name="Lines")
+        pd.DataFrame(calls_rows).to_excel(xw, index=False, sheet_name="Calls")
+        widths = {"Lines": {"A": 8, "B": 11, "C": 14, "D": 13, "E": 22, "F": 14, "G": 22, "H": 28, "I": 6, "J": 7,
+                            "K": 11, "L": 70, "M": 70},
+                  "Calls": {"A": 8, "B": 11, "C": 14, "D": 13, "E": 22, "F": 14, "G": 22, "H": 28, "I": 8, "J": 90, "K": 90}}
+        from openpyxl.styles import Alignment, Font
+        for name, ws in xw.sheets.items():
+            for col, w in widths[name].items():
+                ws.column_dimensions[col].width = w
+            ws.freeze_panes = "A2"
+            for c in ws[1]:
+                c.font = Font(bold=True)
+            for row in ws.iter_rows(min_row=2):
+                for c in row:
+                    c.alignment = Alignment(wrap_text=True, vertical="top")
+            ws.auto_filter.ref = ws.dimensions
+    return buf.getvalue(), len(calls_rows)
