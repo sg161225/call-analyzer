@@ -32,6 +32,41 @@ def confirm_delete(ids: list[int]) -> None:
         st.rerun()
 
 
+def _bulk_verbatim(view, raw) -> None:
+    """Create the original-language transcript for calls in view that don't have one yet."""
+    if not load_settings()["transcription"].get("verbatim", True):
+        return
+    recs = store.recording_ids()
+    sub = raw[raw["id"].isin(view["id"])]
+    todo = [int(r["id"]) for _, r in sub.iterrows()
+            if r["segments"] and not any(s_.get("orig") for s_ in r["segments"]) and int(r["id"]) in recs]
+    errs = [str((r["audio"] or {}).get("verbatim_error")) for _, r in sub.iterrows() if (r["audio"] or {}).get("verbatim_error")]
+    if not todo:
+        return
+    with st.expander(f"🗣️ {len(todo)} call(s) have no original-language (Hindi/Hinglish) transcript yet", expanded=False):
+        st.caption("Calls uploaded before this feature, or where it couldn't be made at upload time. This transcribes "
+                   "their stored recordings again, word for word. It uses Groq's free audio allowance (not the AI "
+                   "review allowance) and takes a few seconds per call.")
+        if errs:
+            st.caption(f"Last reason it couldn't be made at upload: {errs[-1]}")
+        if st.button(f"🗣️ Create for {len(todo)} call(s)", key="bulk_verb"):
+            from callanalyzer.pipeline import add_verbatim
+            ok, fails = 0, []
+            bar = st.progress(0.0)
+            for i, cid in enumerate(todo):
+                try:
+                    add_verbatim(cid, load_settings())
+                    ok += 1
+                except Exception as e:  # noqa: BLE001 - shown to the user
+                    fails.append(f"{type(e).__name__}: {str(e)[:200]}")
+                    if "limit" in str(e).lower():
+                        break
+                bar.progress((i + 1) / len(todo))
+            st.session_state["retry_msg"] = (not fails, f"Original-language transcript created for {ok} of {len(todo)} "
+                                             "call(s)." + (f" Stopped/failed: {fails[0]}" if fails else ""))
+            st.rerun()
+
+
 st.title("📋 Call reviews")
 raw, flat = load_flat()
 
@@ -126,6 +161,7 @@ with tab_calls:
     c1.download_button("⬇️ Excel", buf.getvalue(), "call_reviews.xlsx", width="stretch")
     c2.download_button("⬇️ CSV", exp.to_csv(index=False).encode("utf-8-sig"), "call_reviews.csv",
                        width="stretch")
+    _bulk_verbatim(view, raw)
     tx, n_tx = transcripts_excel(view, raw)
     c3.download_button(f"⬇️ Transcripts (Excel, {n_tx} calls)", tx, "call_transcripts.xlsx", width="stretch",
                        disabled=not n_tx, help="Every line of each call in the current filter: time, speaker, what was "

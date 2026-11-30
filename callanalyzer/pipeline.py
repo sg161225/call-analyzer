@@ -32,8 +32,10 @@ def process_call(data: bytes, meta: dict, settings: dict, engine: str | None = N
             wav = to_wav16k(path, Path(tmp) / "call16k.wav")
             dur = duration_sec(wav)
             segments = transcribe(wav, settings, engine)
-            segments = _with_verbatim(segments, wav, settings, engine)
+            segments, verr = _with_verbatim(segments, wav, settings, engine)
             stats = {"dead_air": dead_air(wav)}
+            if verr:
+                stats["verbatim_error"] = verr
             keep = settings.get("storage", {}).get("keep_recordings", True)
             if keep:
                 store.save_recording(call_id, to_mp3(wav, Path(tmp) / "call.mp3"), "audio/mpeg", peaks(wav))
@@ -77,15 +79,16 @@ def recheck_speakers(call_id: int, settings: dict) -> bool:
     return True
 
 
-def _with_verbatim(segments: list[dict], wav, settings: dict, engine: str | None) -> list[dict]:
-    """Add the original-language transcript when it's switched on (best effort: never fails the upload)."""
+def _with_verbatim(segments: list[dict], wav, settings: dict, engine: str | None) -> tuple[list[dict], str]:
+    """Add the original-language transcript when it's switched on. Best effort: never fails the upload; returns
+    (segments, reason it couldn't be made or "")."""
     cfg = settings["transcription"]
     if not cfg.get("verbatim", True) or (engine or cfg["engine"]) != "groq" or cfg.get("groq_task") != "translate":
-        return segments
+        return segments, ""
     try:
-        return attach_verbatim(segments, transcribe_verbatim(wav, settings))
-    except Exception:  # noqa: BLE001
-        return segments
+        return attach_verbatim(segments, transcribe_verbatim(wav, settings)), ""
+    except Exception as e:  # noqa: BLE001
+        return segments, f"{type(e).__name__}: {str(e)[:300]}"
 
 
 def add_verbatim(call_id: int, settings: dict) -> None:
@@ -99,8 +102,11 @@ def add_verbatim(call_id: int, settings: dict) -> None:
         src = Path(tmp) / "rec.mp3"
         src.write_bytes(rec["audio"])
         original = transcribe_verbatim(src, settings)
+    if not original:
+        raise RuntimeError("No speech was recognised in the original language.")
     segs = attach_verbatim(row["segments"], original)
-    store.save_transcript(call_id, segs, row["audio"] or {})
+    stats = {k: v for k, v in (row["audio"] or {}).items() if k != "verbatim_error"}
+    store.save_transcript(call_id, segs, stats)
 
 
 def can_retry(raw_row) -> bool:

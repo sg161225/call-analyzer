@@ -233,49 +233,63 @@ def load_flat() -> tuple[pd.DataFrame, pd.DataFrame]:
 
 
 def transcripts_excel(view: pd.DataFrame, raw: pd.DataFrame) -> tuple[bytes, int]:
-    """Excel workbook of the transcripts of the calls in view: 'Lines' (one row per line, original language and
-    English side by side) and 'Calls' (one row per call with the whole transcript). Returns (bytes, calls with text)."""
+    """Excel workbook of the transcripts of the calls in view. Sheet 'Call scripts' (first): one row per call with
+    the whole conversation in one cell, each line as said (original language) with its English underneath.
+    Sheet 'Lines': one row per line, for filtering. Returns (bytes, calls with a transcript)."""
     from io import BytesIO
+
+    from openpyxl.styles import Alignment, Font, PatternFill
 
     def mm(t) -> str:
         t = int(float(t or 0))
         return f"{t // 60}:{t % 60:02d}"
 
-    segs_by_id = dict(zip(raw["id"], raw["segments"]))
+    raw_by_id = raw.set_index("id")
     lines, calls_rows = [], []
     for _, r in view.iterrows():
-        segs = segs_by_id.get(r["id"]) or []
+        segs = raw_by_id.at[r["id"], "segments"] if r["id"] in raw_by_id.index else []
         if not segs:
             continue
-        rv = raw.loc[raw["id"] == r["id"], "review"].iloc[0] or {}
+        rv = raw_by_id.at[r["id"], "review"] or {}
         ex = set(rv.get("executive_lines") or [])
         who = (lambda i: "Executive" if i in ex else "Customer") if ex else (lambda i: "")
         info = {"Call ID": int(r["id"]), "Date": r["Date"].date() if pd.notna(r["Date"]) else None,
-                "Executive": r["Executive"], "Mobile": r["Mobile"], "Customer": r["Customer"],
-                "Call type": r["Call type"], "Outcome": r["Outcome"], "File": r["File"]}
+                "Executive": r["Executive"], "Mobile": str(r["Mobile"] or ""), "Customer": r["Customer"],
+                "Call type": r["Call type"], "Outcome": r["Outcome"], "Score": r["Score"], "File": r["File"]}
+        script = []
         for i, s_ in enumerate(segs):
             lines.append({**info, "Line": i + 1, "Time": mm(s_.get("start")), "Speaker": who(i),
                           "As spoken (original)": s_.get("orig", ""), "English": s_.get("text", "")})
-        full = lambda key: "\n".join(f"[{mm(s_.get('start'))}] {who(i) + ': ' if who(i) else ''}{s_.get(key, '')}"  # noqa: E731
-                                      for i, s_ in enumerate(segs) if s_.get(key))[:32000]  # Excel cell limit
-        calls_rows.append({**info, "Minutes": r["Minutes"], "Transcript as spoken (original)": full("orig"),
-                           "Transcript (English)": full("text")})
+            head = f"[{mm(s_.get('start'))}] {who(i) + ': ' if who(i) else ''}"
+            if s_.get("orig"):
+                script.append(f"{head}{s_['orig']}\n        ({s_.get('text', '')})")
+            else:
+                script.append(f"{head}{s_.get('text', '')}")
+        has_orig = any(s_.get("orig") for s_ in segs)
+        calls_rows.append({"Call ID": info["Call ID"], "Date": info["Date"], "Executive": info["Executive"],
+                           "Mobile": info["Mobile"], "Call type": info["Call type"], "Outcome": info["Outcome"],
+                           "Script": "\n".join(script)[:32000],          # Excel's limit per cell
+                           "Summary": r["Summary"], "Score": info["Score"], "Minutes": r["Minutes"],
+                           "Customer": info["Customer"], "File": info["File"],
+                           "Language": "As spoken + English" if has_orig else "English only"})
     buf = BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as xw:
+        pd.DataFrame(calls_rows).to_excel(xw, index=False, sheet_name="Call scripts")
         pd.DataFrame(lines).to_excel(xw, index=False, sheet_name="Lines")
-        pd.DataFrame(calls_rows).to_excel(xw, index=False, sheet_name="Calls")
-        widths = {"Lines": {"A": 8, "B": 11, "C": 14, "D": 13, "E": 22, "F": 14, "G": 22, "H": 28, "I": 6, "J": 7,
-                            "K": 11, "L": 70, "M": 70},
-                  "Calls": {"A": 8, "B": 11, "C": 14, "D": 13, "E": 22, "F": 14, "G": 22, "H": 28, "I": 8, "J": 90, "K": 90}}
-        from openpyxl.styles import Alignment, Font
+        head_fill = PatternFill("solid", fgColor="DCE8F8")
+        widths = {"Call scripts": [8, 11, 14, 13, 13, 20, 100, 40, 7, 8, 20, 24, 18],
+                  "Lines": [8, 11, 14, 13, 20, 13, 20, 7, 24, 6, 7, 11, 60, 60]}
         for name, ws in xw.sheets.items():
-            for col, w in widths[name].items():
-                ws.column_dimensions[col].width = w
+            for i, w in enumerate(widths[name]):
+                ws.column_dimensions[chr(65 + i)].width = w
             ws.freeze_panes = "A2"
             for c in ws[1]:
-                c.font = Font(bold=True)
+                c.font, c.fill = Font(bold=True), head_fill
             for row in ws.iter_rows(min_row=2):
                 for c in row:
                     c.alignment = Alignment(wrap_text=True, vertical="top")
             ws.auto_filter.ref = ws.dimensions
+        ws = xw.sheets["Call scripts"]
+        for i, row in enumerate(calls_rows, start=2):   # tall rows so the script can be read in the cell
+            ws.row_dimensions[i].height = min(409, 15 * (row["Script"].count("\n") + 1))
     return buf.getvalue(), len(calls_rows)
